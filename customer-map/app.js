@@ -37,8 +37,6 @@
   var dashState = null;  // Create | Config | View | FullScreen
   var dashBound = false;
   var dashPersisted = null; // null=探测中；true=已落库(getConfig 成功)；false=首次未保存
-  var dashErr = '';
-  var BUILD = 'g';
   var reloadTimer = null;
 
   // ------------------------------------------------------------ 工具
@@ -171,20 +169,19 @@
 
   // ------------------------------------------------------------ 仪表盘宿主生命周期
   function probeDashboardConfig() {
-    if (!dashApi || typeof dashApi.getConfig !== 'function') { dashPersisted = null; dashErr = 'no-getConfig'; return; }
+    if (!dashApi || typeof dashApi.getConfig !== 'function') { dashPersisted = null; return; }
     // 创建态 getConfig 会抛错（未落库）；配置/展示态可读到已保存配置。
     Promise.resolve(dashApi.getConfig()).then(function () {
-      dashPersisted = true; dashErr = 'ok';
-    }).catch(function (err) {
-      dashPersisted = false;
-      dashErr = (err && (err.message || err.code || err.errMsg) || String(err)).slice(0, 100);
-    }).then(function () {
-      if (!$('main').hidden) renderAll(); else syncDashboardChrome();
-    });
+      // 能读到配置说明块已落库（即使宿主把状态报成 Create 也不再显示首次保存条）。
+      dashPersisted = true;
+      syncDashboardChrome();
+    }).catch(function () { /* 保持按 state 判定：Create 显示，其余状态不显示 */ });
   }
   function needFirstSave() {
-    // 仅在仪表盘宿主内、且确认尚未落库时展示一次性保存条。
-    return !!dashApi && dashPersisted === false;
+    // 以宿主生命周期状态为准：仅首次创建（Create）显示一次性保存条；
+    // Config/View/FullScreen 不显示。getConfig 成功的已落库块一律抑制。
+    if (!dashApi || dashPersisted === true) return false;
+    return dashState === 'Create';
   }
   function pickTableId() {
     var ids = state.tableIds || {};
@@ -263,7 +260,7 @@
       dashPersisted = true;
       // 宿主通常会自动关闭创建弹窗；内联创建时手动收起保存条。
       setTimeout(function () {
-        bar.hidden = true;
+        if (bar) bar.hidden = true;
         document.body.classList.remove('dash-editing');
       }, 1500);
     }).catch(function (e) {
@@ -340,7 +337,6 @@
       parts.push('数据时间 ' + new Date(state.fetchedAt).toLocaleString('zh-CN', { hour12: false }));
     }
     if (state.note) parts.push(state.note);
-    if (dashApi) parts.push('DBG[' + BUILD + '] state=' + dashState + ' persisted=' + dashPersisted + (dashErr ? ' err=' + esc(dashErr) : ''));
     $('data-time').innerHTML = parts.join(' · ');
     syncDashboardChrome();
   }
