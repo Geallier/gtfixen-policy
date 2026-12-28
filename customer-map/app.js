@@ -58,9 +58,9 @@
     return '';
   }
   function setProgress(msg) {
-    var el = $('progress');
+    var el = $('progress') || $('data-time');
     if (!el) return;
-    if (msg) { el.hidden = false; el.textContent = msg; } else { el.hidden = true; }
+    if (msg) { el.textContent = msg; }
   }
 
   // ------------------------------------------------------------ 数据加载
@@ -122,7 +122,7 @@
 
   function loadData() {
     setProgress('正在连接多维表格…');
-    $('btn-refresh').disabled = true;
+    var rb0 = $('btn-refresh'); if (rb0) rb0.disabled = true;
     return loadSDKLive().then(function (tables) {
       state.mode = 'live';
       state.tables = tables;
@@ -142,7 +142,7 @@
       });
     }).then(function () {
       setProgress('');
-      $('btn-refresh').disabled = false;
+      var rb1 = $('btn-refresh'); if (rb1) rb1.disabled = false;
       renderAll();
     });
   }
@@ -180,10 +180,12 @@
     });
 
     var badge = $('mode-badge');
-    badge.className = 'badge';
-    if (state.mode === 'live') { badge.classList.add('live'); badge.textContent = '实时数据 · 多维表格'; }
-    else if (state.mode === 'preview') { badge.classList.add('preview'); badge.textContent = '本地预览数据'; }
-    else { badge.textContent = '未连接数据'; }
+    if (badge) {
+      badge.className = 'badge';
+      if (state.mode === 'live') { badge.classList.add('live'); badge.textContent = '实时数据 · 多维表格'; }
+      else if (state.mode === 'preview') { badge.classList.add('preview'); badge.textContent = '本地预览数据'; }
+      else { badge.textContent = '未连接数据'; }
+    }
 
     if (state.mode === 'guide' || state.mode === 'boot') {
       $('main').hidden = true;

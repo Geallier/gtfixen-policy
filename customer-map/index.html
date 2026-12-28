@@ -9,20 +9,6 @@
 <body>
 <div class="container">
 
-  <section class="hero">
-    <div class="hero-top">
-      <div>
-        <h1>客户分布看板</h1>
-        <p>「客户档案-官网」与「客户档案-参展」两张表的客户世界分布。在多维表格内打开时实时读取表数据。</p>
-      </div>
-      <div class="hero-side">
-        <span id="mode-badge" class="badge">连接中…</span>
-        <button id="btn-refresh" class="btn-light" data-action="refresh" type="button">刷新数据</button>
-      </div>
-    </div>
-    <div id="progress" class="progress" hidden></div>
-  </section>
-
   <div class="toolbar">
     <div class="tabs" id="filter-tabs">
       <button class="tab active" data-action="tab" data-filter="all" type="button">全部客户</button>
@@ -49,10 +35,6 @@
       <div class="map-foot hint">悬停查看国家客户数，点击国家高亮选中；Ctrl/⌘＋滚轮缩放（放大后显示数字标签），拖拽平移。颜色越深客户越多。</div>
     </section>
   </div>
-
-  <footer class="foot">
-    <span>客户分布看板 · 仿开发信项目客户看板 · 数据仅在本地浏览器内聚合，不经过任何第三方服务器</span>
-  </footer>
 </div>
 
 <script src="assets/countries.js" defer></script>
