@@ -37,7 +37,12 @@
   var dashState = null;  // Create | Config | View | FullScreen
   var dashBound = false;
   var dashPersisted = null; // null=探测中；true=已落库(getConfig 成功)；false=首次未保存
+  var dashCfgErr = '';
+  var sessionSaved = false; // 本会话内已点过保存，不再显示首次保存条
+  var isCreateUrl = /[?&#]isCreate=1\b/.test(window.location.href) ||
+    (/isCreate=1/.test(document.referrer || ''));
   var reloadTimer = null;
+  var statePollTimer = null;
 
   // ------------------------------------------------------------ 工具
   function $(id) { return document.getElementById(id); }
@@ -81,6 +86,7 @@
       try { dashState = dashApi ? dashApi.state : null; } catch (e) { dashState = null; }
       bindDashboardEvents();
       probeDashboardConfig();
+      startStatePolling();
       return withTimeout(bitable.base.getTableMetaList(), 8000).then(function (metas) {
         state.tableIds = {};
         (metas || []).forEach(function (m) {
@@ -168,20 +174,50 @@
   }
 
   // ------------------------------------------------------------ 仪表盘宿主生命周期
+  function refreshDashState() {
+    if (!dashApi) return;
+    try {
+      var s = dashApi.state;
+      if (s && s !== dashState) {
+        dashState = s;
+        if (!$('main').hidden) renderAll(); else syncDashboardChrome();
+      }
+    } catch (e) { /* ignore */ }
+  }
+  function startStatePolling() {
+    // SDK 没有状态变更事件，宿主启动时可能先报 Create 再切到 View/Config，轮询纠正。
+    if (statePollTimer || !dashApi) return;
+    var ticks = 0;
+    statePollTimer = setInterval(function () {
+      ticks++;
+      refreshDashState();
+      if (dashState !== 'Create' || dashPersisted === true || ticks >= 15) {
+        clearInterval(statePollTimer);
+        statePollTimer = null;
+      }
+    }, 1000);
+  }
   function probeDashboardConfig() {
     if (!dashApi || typeof dashApi.getConfig !== 'function') { dashPersisted = null; return; }
     // 创建态 getConfig 会抛错（未落库）；配置/展示态可读到已保存配置。
     Promise.resolve(dashApi.getConfig()).then(function () {
-      // 能读到配置说明块已落库（即使宿主把状态报成 Create 也不再显示首次保存条）。
       dashPersisted = true;
-      syncDashboardChrome();
-    }).catch(function () { /* 保持按 state 判定：Create 显示，其余状态不显示 */ });
+      dashCfgErr = 'ok';
+      if (!$('main').hidden) renderAll(); else syncDashboardChrome();
+    }).catch(function (err) {
+      dashPersisted = false;
+      dashCfgErr = (err && (err.message || err.errMsg || err.code) || String(err)).slice(0, 60);
+      if (!$('main').hidden) renderAll(); else syncDashboardChrome();
+    });
   }
   function needFirstSave() {
-    // 以宿主生命周期状态为准：仅首次创建（Create）显示一次性保存条；
-    // Config/View/FullScreen 不显示。getConfig 成功的已落库块一律抑制。
-    if (!dashApi || dashPersisted === true) return false;
-    return dashState === 'Create';
+    if (!dashApi || sessionSaved || dashPersisted === true) return false;
+    if (dashState !== 'Create') return false;
+    // 新增弹窗/内联创建 URL 带 isCreate=1，直接显示；
+    // 已落库块刷新后通常无此标记，即使宿主短暂报 Create 也不显示。
+    if (isCreateUrl) return true;
+    // 无 URL 标记时，仅当 getConfig 明确失败（确认读不到已存配置）才显示。
+    return dashPersisted === false;
   }
   function pickTableId() {
     var ids = state.tableIds || {};
@@ -198,12 +234,12 @@
     // 官方要求整个生命周期持有数据/配置变更监听
     try {
       if (typeof dashApi.onDataChange === 'function') {
-        dashApi.onDataChange(function () { scheduleReload(); });
+        dashApi.onDataChange(function () { refreshDashState(); scheduleReload(); });
       }
     } catch (e) { /* 非仪表盘点位忽略 */ }
     try {
       if (typeof dashApi.onConfigChange === 'function') {
-        dashApi.onConfigChange(function () { /* 本插件无自定义配置项 */ });
+        dashApi.onConfigChange(function () { refreshDashState(); probeDashboardConfig(); });
       }
     } catch (e) { /* ignore */ }
   }
@@ -258,6 +294,7 @@
       if (btn) btn.textContent = '已添加';
       if (msg) msg.textContent = '已保存，插件即将加入仪表盘。';
       dashPersisted = true;
+      sessionSaved = true;
       // 宿主通常会自动关闭创建弹窗；内联创建时手动收起保存条。
       setTimeout(function () {
         if (bar) bar.hidden = true;
@@ -337,6 +374,7 @@
       parts.push('数据时间 ' + new Date(state.fetchedAt).toLocaleString('zh-CN', { hour12: false }));
     }
     if (state.note) parts.push(state.note);
+    if (dashApi) parts.push('DBG state=' + dashState + ' createUrl=' + (isCreateUrl ? 1 : 0) + ' p=' + dashPersisted + (dashCfgErr ? ' e=' + esc(dashCfgErr) : ''));
     $('data-time').innerHTML = parts.join(' · ');
     syncDashboardChrome();
   }
