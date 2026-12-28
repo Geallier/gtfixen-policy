@@ -3,48 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>客户分布看板 · 多维表格插件</title>
-<link rel="stylesheet" href="style.css?v=20261228j">
+<title>客户世界分布 · 多维表格插件</title>
+<link rel="stylesheet" href="style.css?v=20261228k">
 </head>
 <body>
 <div class="container">
 
-  <div class="toolbar">
-    <div class="tabs" id="filter-tabs">
-      <button class="tab active" data-action="tab" data-filter="all" type="button">全部客户</button>
-      <button class="tab" data-action="tab" data-filter="web" type="button">客户档案-官网</button>
-      <button class="tab" data-action="tab" data-filter="cz" type="button">客户档案-参展</button>
-    </div>
-    <span class="toolbar-note" id="data-time"></span>
-  </div>
-
-  <div id="guide" class="card guide" hidden></div>
+  <div id="guide" class="guide" hidden></div>
 
   <div id="main" hidden>
-    <section class="card map-card">
-      <div class="card-head">
-        <h2>世界分布</h2>
-        <div class="map-tools">
-          <span class="legend"><i class="dot dot-blue"></i>客户数热力</span>
-          <button class="btn-mini" data-action="zoom-in" type="button" title="放大">＋</button>
-          <button class="btn-mini" data-action="zoom-out" type="button" title="缩小">－</button>
-          <button class="btn-mini" data-action="zoom-reset" type="button">复位</button>
-        </div>
-      </div>
+    <div class="map-stage">
       <div class="wmap" id="wmap"></div>
-      <div class="map-foot hint">悬停查看国家客户数，点击国家高亮选中；Ctrl/⌘＋滚轮缩放（放大后显示数字标签），拖拽平移。颜色越深客户越多。</div>
-    </section>
+      <div class="map-overlay">
+        <span class="legend"><i class="dot dot-blue"></i>客户数热力</span>
+        <button class="btn-mini" data-action="zoom-in" type="button" title="放大">＋</button>
+        <button class="btn-mini" data-action="zoom-out" type="button" title="缩小">－</button>
+        <button class="btn-mini" data-action="zoom-reset" type="button" title="复位">复位</button>
+      </div>
+      <div class="map-loading" id="loading" hidden>正在加载客户数据…</div>
+    </div>
   </div>
-</div>
 
-<!-- 仪表盘插件创建/配置态的保存条：调用 dashboard.saveConfig 后才会真正落块 -->
-<div class="dash-savebar" id="dash-savebar" hidden>
-  <span class="dash-save-msg" id="dash-save-msg">确认预览无误后，点右侧按钮把本插件保存到仪表盘。</span>
-  <button class="btn-primary" id="dash-save-btn" data-action="dash-save" type="button">添加到仪表盘</button>
+  <!-- 仪表盘 Create/Config 配置面板：数据源选择 + saveConfig 落库 -->
+  <form class="config-dock" id="config-dock" hidden onsubmit="return false;">
+    <span class="cfg-label">数据来源</span>
+    <div class="cfg-segment" role="radiogroup" aria-label="数据来源">
+      <label class="cfg-opt">
+        <input type="radio" name="source" value="all">
+        <span>全部客户</span>
+      </label>
+      <label class="cfg-opt">
+        <input type="radio" name="source" value="web">
+        <span>客户档案-官网</span>
+      </label>
+      <label class="cfg-opt">
+        <input type="radio" name="source" value="cz">
+        <span>客户档案-参展</span>
+      </label>
+    </div>
+    <span class="cfg-msg" id="cfg-msg"></span>
+    <button class="btn-primary" id="dash-save-btn" data-action="dash-save" type="button">保存</button>
+  </form>
+
 </div>
 
 <script src="assets/countries.js" defer></script>
 <script src="assets/worldmap.js" defer></script>
-<script src="app.js?v=20261228j" defer></script>
+<script src="app.js?v=20261228k" defer></script>
 </body>
 </html>

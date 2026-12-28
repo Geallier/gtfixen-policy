@@ -37,10 +37,7 @@
   var dashState = null;  // Create | Config | View | FullScreen
   var dashBound = false;
   var dashPersisted = null; // null=探测中；true=已落库(getConfig 成功)；false=首次未保存
-  var dashCfgErr = '';
-  var sessionSaved = false; // 本会话内已点过保存，不再显示首次保存条
-  var isCreateUrl = /[?&#]isCreate=1\b/.test(window.location.href) ||
-    (/isCreate=1/.test(document.referrer || ''));
+  var sessionSaved = false; // 本会话内已保存，等待宿主切换状态前不再显示配置面板
   var reloadTimer = null;
   var statePollTimer = null;
 
@@ -72,9 +69,10 @@
     return '';
   }
   function setProgress(msg) {
-    var el = $('progress') || $('data-time');
+    var el = $('loading');
     if (!el) return;
-    if (msg) { el.textContent = msg; }
+    if (msg) { el.hidden = false; el.textContent = msg; }
+    else { el.hidden = true; el.textContent = ''; }
   }
 
   // ------------------------------------------------------------ 数据加载
@@ -83,6 +81,7 @@
     return import('./vendor/js-sdk/dist/index.mjs').then(function (mod) {
       var bitable = mod.bitable;
       dashApi = mod.dashboard || null;
+      document.body.classList.toggle('standalone', !dashApi);
       try { dashState = dashApi ? dashApi.state : null; } catch (e) { dashState = null; }
       bindDashboardEvents();
       probeDashboardConfig();
@@ -155,6 +154,8 @@
       var missing = tables.filter(function (t) { return t.missing; }).map(function (t) { return t.name; });
       state.note = missing.length ? '当前多维表格中未找到数据表：' + missing.join('、') : '';
     }).catch(function () {
+      dashApi = null;
+      document.body.classList.add('standalone');
       setProgress('未检测到多维表格环境，尝试本地预览数据…');
       return loadPreview().then(function (tables) {
         state.mode = 'preview';
@@ -179,8 +180,11 @@
     try {
       var s = dashApi.state;
       if (s && s !== dashState) {
+        var prev = dashState;
         dashState = s;
-        if (!$('main').hidden) renderAll(); else syncDashboardChrome();
+        // 宿主再次打开创建/配置面板时，允许重新保存。
+        if ((s === 'Create' || s === 'Config') && prev !== s) sessionSaved = false;
+        syncDashboardChrome();
       }
     } catch (e) { /* ignore */ }
   }
@@ -197,32 +201,51 @@
       }
     }, 1000);
   }
+  function applySavedConfig(cfg) {
+    var src = cfg && cfg.customConfig && cfg.customConfig.source;
+    if (['all', 'web', 'cz'].indexOf(src) >= 0 && src !== state.filter) {
+      state.filter = src;
+      state.selected = null;
+    }
+  }
   function probeDashboardConfig() {
     if (!dashApi || typeof dashApi.getConfig !== 'function') { dashPersisted = null; return; }
     // 创建态 getConfig 会抛错（未落库）；配置/展示态可读到已保存配置。
-    Promise.resolve(dashApi.getConfig()).then(function () {
+    Promise.resolve(dashApi.getConfig()).then(function (cfg) {
       dashPersisted = true;
-      dashCfgErr = 'ok';
+      applySavedConfig(cfg);
       if (!$('main').hidden) renderAll(); else syncDashboardChrome();
-    }).catch(function (err) {
+    }).catch(function () {
       dashPersisted = false;
-      dashCfgErr = (err && (err.message || err.errMsg || err.code) || String(err)).slice(0, 60);
-      if (!$('main').hidden) renderAll(); else syncDashboardChrome();
+      syncDashboardChrome();
     });
   }
-  function needFirstSave() {
-    if (!dashApi || sessionSaved || dashPersisted === true) return false;
-    if (dashState !== 'Create') return false;
-    // 新增弹窗/内联创建 URL 带 isCreate=1，直接显示；
-    // 已落库块刷新后通常无此标记，即使宿主短暂报 Create 也不显示。
-    if (isCreateUrl) return true;
-    // 无 URL 标记时，仅当 getConfig 明确失败（确认读不到已存配置）才显示。
-    return dashPersisted === false;
+  function configDockOpen() {
+    // 仪表盘：仅创建/配置态显示数据源配置；展示态完全交给地图。
+    if (dashApi) {
+      if (sessionSaved) return false;
+      return dashState === 'Create' || dashState === 'Config';
+    }
+    // 独立预览（无宿主）：保留一个本地来源切换条。
+    return state.mode === 'preview' && !$('main').hidden;
   }
-  function pickTableId() {
+  function syncSourceControls() {
+    var radios = document.querySelectorAll('input[name="source"]');
+    radios.forEach(function (r) { r.checked = (r.value === state.filter); });
+  }
+  function tableIdsForSource(source) {
     var ids = state.tableIds || {};
-    return ids.web || ids.cz ||
-      (state.tables.filter(function (t) { return t.id; })[0] || {}).id || null;
+    var out = [];
+    if (source === 'all' || source === 'web') { if (ids.web) out.push(ids.web); }
+    if (source === 'all' || source === 'cz') { if (ids.cz) out.push(ids.cz); }
+    if (!out.length) {
+      var fallback = (state.tables.filter(function (t) { return t.id; })[0] || {}).id;
+      if (fallback) out.push(fallback);
+    }
+    return out;
+  }
+  function pickTableId(source) {
+    return tableIdsForSource(source || state.filter)[0] || null;
   }
   function scheduleReload() {
     if (reloadTimer) clearTimeout(reloadTimer);
@@ -244,65 +267,69 @@
     } catch (e) { /* ignore */ }
   }
   function syncDashboardChrome() {
-    var bar = $('dash-savebar');
-    if (!bar) return;
-    if (needFirstSave()) {
-      bar.hidden = false;
-      document.body.classList.add('dash-editing');
-      var btn = $('dash-save-btn');
-      var msg = $('dash-save-msg');
-      var id = pickTableId();
-      if (btn) {
-        btn.disabled = !id || state.mode !== 'live';
-        btn.textContent = state.mode === 'live' ? '添加到仪表盘' : '数据加载中…';
+    var dock = $('config-dock');
+    if (dock) {
+      var open = configDockOpen();
+      dock.hidden = !open;
+      document.body.classList.toggle('dash-editing', !!(open && dashApi));
+      syncSourceControls();
+      if (open && dashApi) {
+        var btn = $('dash-save-btn');
+        var msg = $('cfg-msg');
+        var tableIds = tableIdsForSource(state.filter);
+        var create = dashState === 'Create';
+        if (btn) {
+          btn.disabled = !tableIds.length || state.mode !== 'live';
+          btn.textContent = state.mode !== 'live'
+            ? '数据加载中…'
+            : (create ? '添加到仪表盘' : '保存配置');
+        }
+        if (msg && !dock.classList.contains('error')) {
+          msg.textContent = !tableIds.length
+            ? '未找到「客户档案-官网 / 参展」表，请确认当前多维表格后重试。'
+            : (create ? '选择数据来源后添加到仪表盘。' : '切换数据来源后保存，地图将按所选范围统计。');
+        }
       }
-      if (msg && !bar.classList.contains('error')) {
-        msg.textContent = id
-          ? '确认预览无误后，点右侧按钮把本插件保存到仪表盘。'
-          : '未找到「客户档案-官网 / 参展」表，请确认当前多维表格后重试。';
-      }
-    } else {
-      bar.hidden = true;
-      document.body.classList.remove('dash-editing');
     }
-    // 渲染完成后通知宿主（自动化截图、加载态消失等场景依赖），各状态均调用
+    // 渲染完成后通知宿主（自动化截图、加载态消失等场景依赖），各状态均调用。
     if (dashApi) {
       try { Promise.resolve(dashApi.setRendered()).catch(function () {}); } catch (e) { /* ignore */ }
     }
   }
   function saveToDashboard() {
     if (!dashApi) return;
-    var bar = $('dash-savebar');
-    var msg = $('dash-save-msg');
+    var dock = $('config-dock');
+    var msg = $('cfg-msg');
     var btn = $('dash-save-btn');
-    var tableId = pickTableId();
-    if (!tableId) {
-      if (bar) bar.classList.add('error');
+    var source = state.filter;
+    var tableIds = tableIdsForSource(source);
+    if (!tableIds.length) {
+      if (dock) dock.classList.add('error');
       if (msg) msg.textContent = '未找到客户档案数据表，无法保存数据源配置。';
       return;
     }
-    if (bar) bar.classList.remove('error');
+    if (dock) dock.classList.remove('error');
     var oldText = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
-    // dataConditions 仅用于满足仪表盘数据源/副本映射；实际聚合由插件直接读两表完成。
+    // dataConditions 用于仪表盘数据源映射；实际聚合由插件直接读取所选表完成。
     var config = {
-      dataConditions: [{ tableId: tableId, series: 'COUNTA' }],
-      customConfig: { version: 1, sourceTables: TABLE_DEFS.map(function (d) { return d.name; }) }
+      dataConditions: tableIds.map(function (id) { return { tableId: id, series: 'COUNTA' }; }),
+      customConfig: {
+        version: 2,
+        source: source,
+        sourceTables: TABLE_DEFS.map(function (d) { return d.name; })
+      }
     };
     Promise.resolve(dashApi.saveConfig(config)).then(function (ok) {
       if (ok === false) throw new Error('saveConfig 返回 false');
-      if (btn) btn.textContent = '已添加';
-      if (msg) msg.textContent = '已保存，插件即将加入仪表盘。';
       dashPersisted = true;
       sessionSaved = true;
-      // 宿主通常会自动关闭创建弹窗；内联创建时手动收起保存条。
-      setTimeout(function () {
-        if (bar) bar.hidden = true;
-        document.body.classList.remove('dash-editing');
-      }, 1500);
+      state.selected = null;
+      if (msg) msg.textContent = '已保存。';
+      renderAll();
     }).catch(function (e) {
-      if (btn) { btn.disabled = false; btn.textContent = oldText || '添加到仪表盘'; }
-      if (bar) bar.classList.add('error');
+      if (btn) { btn.disabled = false; btn.textContent = oldText || '保存'; }
+      if (dock) dock.classList.add('error');
       if (msg) {
         var detail = (e && (e.message || e.errMsg)) || String(e);
         msg.textContent = '保存失败：' + detail + '（可截图反馈）';
@@ -338,22 +365,10 @@
 
   // ------------------------------------------------------------ 渲染
   function renderAll() {
-    document.querySelectorAll('#filter-tabs .tab').forEach(function (b) {
-      b.classList.toggle('active', b.getAttribute('data-filter') === state.filter);
-    });
-
-    var badge = $('mode-badge');
-    if (badge) {
-      badge.className = 'badge';
-      if (state.mode === 'live') { badge.classList.add('live'); badge.textContent = '实时数据 · 多维表格'; }
-      else if (state.mode === 'preview') { badge.classList.add('preview'); badge.textContent = '本地预览数据'; }
-      else { badge.textContent = '未连接数据'; }
-    }
-
     if (state.mode === 'guide' || state.mode === 'boot') {
       $('main').hidden = true;
       renderGuide();
-      $('data-time').textContent = '';
+      setProgress('');
       syncDashboardChrome();
       return;
     }
@@ -365,16 +380,7 @@
     window.WorldMap.render($('wmap'), agg.stats.map(function (s) {
       return { m49: s.m49, code: s.code, zh: s.zh, count: s.count, fixed: 0 };
     }), { view: view, selected: state.selected });
-
-    var parts = ['共 ' + fmt(agg.total) + ' 个客户 · ' + agg.stats.length + ' 个国家/地区'];
-    var un = Object.keys(agg.unknown);
-    if (agg.empty) parts.push('未填写国家 ' + fmt(agg.empty) + ' 条');
-    un.forEach(function (k) { parts.push('未识别「' + esc(k) + '」' + agg.unknown[k] + ' 条'); });
-    if (state.fetchedAt) {
-      parts.push('数据时间 ' + new Date(state.fetchedAt).toLocaleString('zh-CN', { hour12: false }));
-    }
-    if (state.note) parts.push(state.note);
-    $('data-time').innerHTML = parts.join(' · ');
+    setProgress('');
     syncDashboardChrome();
   }
 
@@ -387,7 +393,7 @@
       '<ol>' +
       '<li>打开包含「客户档案-官网」「客户档案-参展」的多维表格，进入目标仪表盘；</li>' +
       '<li>点 <code>+ 添加组件</code> → 插件区 <code>更多</code> → 左下角 <code>添加自定义插件</code>；</li>' +
-      '<li>粘贴本页面地址并点 <code>确定</code>，在预览窗右下角点 <code>添加到仪表盘</code> 完成保存；</li>' +
+      '<li>粘贴本页面地址并点 <code>确定</code>，在插件底部选择数据来源后点 <code>添加到仪表盘</code>；</li>' +
       '<li>插件通过官方 SDK 实时读取两张客户档案表并在浏览器内聚合，无需填写授权码。</li>' +
       '</ol>' +
       '<div class="hint">本地开发预览：运行 <code>python scripts/fetch_snapshot.py</code> 生成 data/live_cache.json 后刷新本页。</div>';
@@ -398,11 +404,7 @@
     var el = e.target.closest ? e.target.closest('[data-action]') : null;
     if (!el) return;
     var action = el.getAttribute('data-action');
-    if (action === 'tab') {
-      state.filter = el.getAttribute('data-filter');
-      state.selected = null;
-      renderAll();
-    } else if (action === 'map-pick') {
+    if (action === 'map-pick') {
       var code = el.getAttribute('data-code');
       state.selected = state.selected === code ? null : code;
       renderAll();
@@ -417,6 +419,18 @@
     } else if (action === 'dash-save') {
       saveToDashboard();
     }
+  });
+
+  document.addEventListener('change', function (e) {
+    var input = e.target;
+    if (!input || input.name !== 'source') return;
+    var src = input.value;
+    if (['all', 'web', 'cz'].indexOf(src) < 0 || src === state.filter) return;
+    state.filter = src;
+    state.selected = null;
+    var dock = $('config-dock');
+    if (dock) dock.classList.remove('error');
+    renderAll();
   });
 
   loadData();
