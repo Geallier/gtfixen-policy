@@ -166,8 +166,10 @@
   }
 
   // ------------------------------------------------------------ 仪表盘宿主生命周期
-  function inDashConfig() {
-    return !!dashApi && (dashState === 'Create' || dashState === 'Config');
+  function inDashCreate() {
+    // 本插件无配置项：仅首次创建（数据未落库）时需要显式 saveConfig；
+    // 已保存块在编辑态（Config）/展示态（View）不再显示保存条。
+    return !!dashApi && dashState === 'Create';
   }
   function pickTableId() {
     var ids = state.tableIds || {};
@@ -196,7 +198,7 @@
   function syncDashboardChrome() {
     var bar = $('dash-savebar');
     if (!bar) return;
-    if (inDashConfig()) {
+    if (inDashCreate()) {
       bar.hidden = false;
       document.body.classList.add('dash-editing');
       var btn = $('dash-save-btn');
@@ -215,8 +217,8 @@
       bar.hidden = true;
       document.body.classList.remove('dash-editing');
     }
-    // 展示态渲染完成后通知宿主（自动化截图等场景依赖）
-    if (dashApi && dashState === 'View') {
+    // 渲染完成后通知宿主（自动化截图、加载态消失等场景依赖），各状态均调用
+    if (dashApi) {
       try { Promise.resolve(dashApi.setRendered()).catch(function () {}); } catch (e) { /* ignore */ }
     }
   }
