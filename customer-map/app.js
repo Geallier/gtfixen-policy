@@ -374,7 +374,6 @@
       parts.push('数据时间 ' + new Date(state.fetchedAt).toLocaleString('zh-CN', { hour12: false }));
     }
     if (state.note) parts.push(state.note);
-    if (dashApi) parts.push('DBG state=' + dashState + ' createUrl=' + (isCreateUrl ? 1 : 0) + ' p=' + dashPersisted + (dashCfgErr ? ' e=' + esc(dashCfgErr) : ''));
     $('data-time').innerHTML = parts.join(' · ');
     syncDashboardChrome();
   }
