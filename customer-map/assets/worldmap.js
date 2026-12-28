@@ -407,7 +407,7 @@
       if (s) {
         var newN = Number(s.count) || 0;      // 待开发客户数（蓝色热力只按这个算）
         var fixedN = Number(s.fixed) || 0;    // 已开发固定客户数（橙色斜纹）
-        var tip = s.zh + ' · 客户 ' + newN + (fixedN ? ' · 参展 ' + fixedN : '');
+        var tip = s.zh + ' · ' + newN + '家' + (fixedN ? ' · 参展 ' + fixedN + '家' : '');
         if (newN > 0) {
           var t = Math.log(newN + 1) / Math.log(max + 1);
           var op = (0.30 + t * 0.60).toFixed(3);
@@ -452,7 +452,7 @@
         '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + r.toFixed(1) +
         '" data-r="' + r.toFixed(1) + '" vector-effect="non-scaling-stroke"' +
         ' style="fill:' + fill + '" data-action="map-pick" data-code="' + esc(s.code) +
-        '"><title>' + esc(s.zh + ' · 客户 ' + (newN + fixedN) +
+        '"><title>' + esc(s.zh + ' · ' + (newN + fixedN) + '家' +
           '（底图无独立区域，以圆点标注）') + '</title></circle>');
       marks.push({ x: x, y: y, count: newN || fixedN, newCount: newN, fixed: fixedN,
                    mixed: newN > 0 && fixedN > 0, code: s.code, zh: s.zh });
@@ -472,7 +472,7 @@
         '<rect x="' + (-L.w / 2).toFixed(1) + '" y="' + (-L.h / 2).toFixed(1) + '" width="' + L.w.toFixed(1) +
         '" height="' + L.h + '" rx="' + (L.h / 2) + '"></rect>' +
         '<text x="0" y="3.9">' + m.count + '</text>' +
-        '<title>' + esc(m.zh + ' · 客户 ' + m.count + ' 个') + '</title></g>';
+        '<title>' + esc(m.zh + ' · ' + m.count + '家') + '</title></g>';
     }).join('');
 
     host.innerHTML =
