@@ -37,6 +37,8 @@
   var dashState = null;  // Create | Config | View | FullScreen
   var dashBound = false;
   var dashPersisted = null; // null=探测中；true=已落库(getConfig 成功)；false=首次未保存
+  var dashErr = '';
+  var BUILD = 'g';
   var reloadTimer = null;
 
   // ------------------------------------------------------------ 工具
@@ -169,13 +171,16 @@
 
   // ------------------------------------------------------------ 仪表盘宿主生命周期
   function probeDashboardConfig() {
-    if (!dashApi || typeof dashApi.getConfig !== 'function') { dashPersisted = null; return; }
+    if (!dashApi || typeof dashApi.getConfig !== 'function') { dashPersisted = null; dashErr = 'no-getConfig'; return; }
     // 创建态 getConfig 会抛错（未落库）；配置/展示态可读到已保存配置。
     Promise.resolve(dashApi.getConfig()).then(function () {
-      dashPersisted = true;
-    }).catch(function () {
+      dashPersisted = true; dashErr = 'ok';
+    }).catch(function (err) {
       dashPersisted = false;
-    }).then(function () { syncDashboardChrome(); });
+      dashErr = (err && (err.message || err.code || err.errMsg) || String(err)).slice(0, 100);
+    }).then(function () {
+      if (!$('main').hidden) renderAll(); else syncDashboardChrome();
+    });
   }
   function needFirstSave() {
     // 仅在仪表盘宿主内、且确认尚未落库时展示一次性保存条。
@@ -335,6 +340,7 @@
       parts.push('数据时间 ' + new Date(state.fetchedAt).toLocaleString('zh-CN', { hour12: false }));
     }
     if (state.note) parts.push(state.note);
+    if (dashApi) parts.push('DBG[' + BUILD + '] state=' + dashState + ' persisted=' + dashPersisted + (dashErr ? ' err=' + esc(dashErr) : ''));
     $('data-time').innerHTML = parts.join(' · ');
     syncDashboardChrome();
   }
