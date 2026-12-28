@@ -527,6 +527,18 @@
     var down = null, moved = false, suppressed = false;
 
     function toView(evt) {
+      // SVG 以 preserveAspectRatio=meet 适配非等比容器时会留边，
+      // 不能按整个 bounding box 线性换算；用屏幕 CTM 反映真实 viewBox 变换。
+      try {
+        var ctm = svg.getScreenCTM();
+        if (ctm && ctm.a && ctm.d) {
+          var pt = svg.createSVGPoint();
+          pt.x = evt.clientX;
+          pt.y = evt.clientY;
+          var p = pt.matrixTransform(ctm.inverse());
+          return { x: p.x, y: p.y, s: 1 / Math.abs(ctm.a) };
+        }
+      } catch (e) { /* 回退到包围盒换算 */ }
       var r = svg.getBoundingClientRect();
       var s = r.width ? W / r.width : 1;
       return { x: (evt.clientX - r.left) * s, y: (evt.clientY - r.top) * s, s: s };
