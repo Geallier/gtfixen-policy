@@ -36,6 +36,7 @@
   var dashApi = null;
   var dashState = null;  // Create | Config | View | FullScreen
   var dashBound = false;
+  var dashPersisted = null; // null=探测中；true=已落库(getConfig 成功)；false=首次未保存
   var reloadTimer = null;
 
   // ------------------------------------------------------------ 工具
@@ -79,6 +80,7 @@
       dashApi = mod.dashboard || null;
       try { dashState = dashApi ? dashApi.state : null; } catch (e) { dashState = null; }
       bindDashboardEvents();
+      probeDashboardConfig();
       return withTimeout(bitable.base.getTableMetaList(), 8000).then(function (metas) {
         state.tableIds = {};
         (metas || []).forEach(function (m) {
@@ -166,10 +168,18 @@
   }
 
   // ------------------------------------------------------------ 仪表盘宿主生命周期
-  function inDashCreate() {
-    // 本插件无配置项：仅首次创建（数据未落库）时需要显式 saveConfig；
-    // 已保存块在编辑态（Config）/展示态（View）不再显示保存条。
-    return !!dashApi && dashState === 'Create';
+  function probeDashboardConfig() {
+    if (!dashApi || typeof dashApi.getConfig !== 'function') { dashPersisted = null; return; }
+    // 创建态 getConfig 会抛错（未落库）；配置/展示态可读到已保存配置。
+    Promise.resolve(dashApi.getConfig()).then(function () {
+      dashPersisted = true;
+    }).catch(function () {
+      dashPersisted = false;
+    }).then(function () { syncDashboardChrome(); });
+  }
+  function needFirstSave() {
+    // 仅在仪表盘宿主内、且确认尚未落库时展示一次性保存条。
+    return !!dashApi && dashPersisted === false;
   }
   function pickTableId() {
     var ids = state.tableIds || {};
@@ -198,7 +208,7 @@
   function syncDashboardChrome() {
     var bar = $('dash-savebar');
     if (!bar) return;
-    if (inDashCreate()) {
+    if (needFirstSave()) {
       bar.hidden = false;
       document.body.classList.add('dash-editing');
       var btn = $('dash-save-btn');
@@ -245,7 +255,12 @@
       if (ok === false) throw new Error('saveConfig 返回 false');
       if (btn) btn.textContent = '已添加';
       if (msg) msg.textContent = '已保存，插件即将加入仪表盘。';
-      // 宿主成功后会自动关闭创建/配置弹窗并进入展示态，无需手动关闭。
+      dashPersisted = true;
+      // 宿主通常会自动关闭创建弹窗；内联创建时手动收起保存条。
+      setTimeout(function () {
+        bar.hidden = true;
+        document.body.classList.remove('dash-editing');
+      }, 1500);
     }).catch(function (e) {
       if (btn) { btn.disabled = false; btn.textContent = oldText || '添加到仪表盘'; }
       if (bar) bar.classList.add('error');
