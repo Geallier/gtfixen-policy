@@ -505,8 +505,30 @@
       points: svg.querySelectorAll('.wm-point'),
       view: opts.view || { k: 1, tx: 0, ty: 0 }
     };
+    fitViewport();
+    watchResize(host);
     applyView();
     bindPan(svg);
+  }
+
+  // meet 等比适配会在容器上下/左右留空白带。把 viewBox 按容器实际宽高比
+  // 动态扩展（扩展区域是同色洋面），地图铺满整个组件且不变形、不裁切。
+  function fitViewport() {
+    if (!cur || !cur.svg || !cur.host) return;
+    var cw = cur.host.clientWidth, ch = cur.host.clientHeight;
+    if (!cw || !ch) return;
+    var aspect = cw / ch, base = W / H;
+    var vw, vh, vx, vy;
+    if (aspect > base) { vw = H * aspect; vh = H; vx = (W - vw) / 2; vy = 0; }
+    else { vw = W; vh = W / aspect; vx = 0; vy = (H - vh) / 2; }
+    cur.svg.setAttribute('viewBox',
+      vx.toFixed(2) + ' ' + vy.toFixed(2) + ' ' + vw.toFixed(2) + ' ' + vh.toFixed(2));
+  }
+  var resizeObs = null;
+  function watchResize(host) {
+    if (resizeObs || typeof ResizeObserver !== 'function') return;
+    resizeObs = new ResizeObserver(function () { fitViewport(); });
+    resizeObs.observe(host);
   }
 
   // ---------------------------------------------------------------- 拖拽 / 缩放
