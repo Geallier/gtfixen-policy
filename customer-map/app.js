@@ -24,11 +24,19 @@
   var state = {
     mode: 'boot',        // boot | live | preview | guide
     tables: [],          // [{key,name,total,records}]
+    tableIds: {},        // key -> tableId（dashboard.saveConfig 的 dataConditions 需要）
     filter: 'all',
     selected: null,      // 国家 code（仅地图高亮）
     fetchedAt: null,
-    note: ''
+    note: '',
+    loading: false
   };
+
+  // 仪表盘插件宿主（仅在飞书仪表盘 iframe 内存在）
+  var dashApi = null;
+  var dashState = null;  // Create | Config | View | FullScreen
+  var dashBound = false;
+  var reloadTimer = null;
 
   // ------------------------------------------------------------ 工具
   function $(id) { return document.getElementById(id); }
@@ -68,7 +76,14 @@
     if (window.parent === window) return Promise.reject(new Error('not-in-frame'));
     return import('./vendor/js-sdk/dist/index.mjs').then(function (mod) {
       var bitable = mod.bitable;
+      dashApi = mod.dashboard || null;
+      try { dashState = dashApi ? dashApi.state : null; } catch (e) { dashState = null; }
+      bindDashboardEvents();
       return withTimeout(bitable.base.getTableMetaList(), 8000).then(function (metas) {
+        state.tableIds = {};
+        (metas || []).forEach(function (m) {
+          TABLE_DEFS.forEach(function (d) { if (m.name === d.name) state.tableIds[d.key] = m.id; });
+        });
         var tables = [];
         var chain = Promise.resolve();
         TABLE_DEFS.forEach(function (def) {
@@ -76,7 +91,7 @@
             var meta = null;
             (metas || []).forEach(function (m) { if (m.name === def.name) meta = m; });
             if (!meta) {
-              tables.push({ key: def.key, name: def.name, total: 0, records: [], missing: true });
+              tables.push({ key: def.key, name: def.name, id: null, total: 0, records: [], missing: true });
               return;
             }
             return bitable.base.getTableById(meta.id).then(function (table) {
@@ -98,7 +113,7 @@
                         token = resp.pageToken;
                         return page();
                       }
-                      tables.push({ key: def.key, name: def.name, total: recs.length, records: recs });
+                      tables.push({ key: def.key, name: def.name, id: meta.id, total: recs.length, records: recs });
                     });
                 }
                 return page();
@@ -121,6 +136,8 @@
   }
 
   function loadData() {
+    if (state.loading) return Promise.resolve();
+    state.loading = true;
     setProgress('正在连接多维表格…');
     var rb0 = $('btn-refresh'); if (rb0) rb0.disabled = true;
     return loadSDKLive().then(function (tables) {
@@ -141,9 +158,99 @@
         state.note = '';
       });
     }).then(function () {
+      state.loading = false;
       setProgress('');
       var rb1 = $('btn-refresh'); if (rb1) rb1.disabled = false;
       renderAll();
+    });
+  }
+
+  // ------------------------------------------------------------ 仪表盘宿主生命周期
+  function inDashConfig() {
+    return !!dashApi && (dashState === 'Create' || dashState === 'Config');
+  }
+  function pickTableId() {
+    var ids = state.tableIds || {};
+    return ids.web || ids.cz ||
+      (state.tables.filter(function (t) { return t.id; })[0] || {}).id || null;
+  }
+  function scheduleReload() {
+    if (reloadTimer) clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(function () { if (dashState === 'View') loadData(); }, 600);
+  }
+  function bindDashboardEvents() {
+    if (dashBound || !dashApi) return;
+    dashBound = true;
+    // 官方要求整个生命周期持有数据/配置变更监听
+    try {
+      if (typeof dashApi.onDataChange === 'function') {
+        dashApi.onDataChange(function () { scheduleReload(); });
+      }
+    } catch (e) { /* 非仪表盘点位忽略 */ }
+    try {
+      if (typeof dashApi.onConfigChange === 'function') {
+        dashApi.onConfigChange(function () { /* 本插件无自定义配置项 */ });
+      }
+    } catch (e) { /* ignore */ }
+  }
+  function syncDashboardChrome() {
+    var bar = $('dash-savebar');
+    if (!bar) return;
+    if (inDashConfig()) {
+      bar.hidden = false;
+      document.body.classList.add('dash-editing');
+      var btn = $('dash-save-btn');
+      var msg = $('dash-save-msg');
+      var id = pickTableId();
+      if (btn) {
+        btn.disabled = !id || state.mode !== 'live';
+        btn.textContent = state.mode === 'live' ? '添加到仪表盘' : '数据加载中…';
+      }
+      if (msg && !bar.classList.contains('error')) {
+        msg.textContent = id
+          ? '确认预览无误后，点右侧按钮把本插件保存到仪表盘。'
+          : '未找到「客户档案-官网 / 参展」表，请确认当前多维表格后重试。';
+      }
+    } else {
+      bar.hidden = true;
+      document.body.classList.remove('dash-editing');
+    }
+    // 展示态渲染完成后通知宿主（自动化截图等场景依赖）
+    if (dashApi && dashState === 'View') {
+      try { Promise.resolve(dashApi.setRendered()).catch(function () {}); } catch (e) { /* ignore */ }
+    }
+  }
+  function saveToDashboard() {
+    if (!dashApi) return;
+    var bar = $('dash-savebar');
+    var msg = $('dash-save-msg');
+    var btn = $('dash-save-btn');
+    var tableId = pickTableId();
+    if (!tableId) {
+      if (bar) bar.classList.add('error');
+      if (msg) msg.textContent = '未找到客户档案数据表，无法保存数据源配置。';
+      return;
+    }
+    if (bar) bar.classList.remove('error');
+    var oldText = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+    // dataConditions 仅用于满足仪表盘数据源/副本映射；实际聚合由插件直接读两表完成。
+    var config = {
+      dataConditions: [{ tableId: tableId, series: 'COUNTA' }],
+      customConfig: { version: 1, sourceTables: TABLE_DEFS.map(function (d) { return d.name; }) }
+    };
+    Promise.resolve(dashApi.saveConfig(config)).then(function (ok) {
+      if (ok === false) throw new Error('saveConfig 返回 false');
+      if (btn) btn.textContent = '已添加';
+      if (msg) msg.textContent = '已保存，插件即将加入仪表盘。';
+      // 宿主成功后会自动关闭创建/配置弹窗并进入展示态，无需手动关闭。
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = oldText || '添加到仪表盘'; }
+      if (bar) bar.classList.add('error');
+      if (msg) {
+        var detail = (e && (e.message || e.errMsg)) || String(e);
+        msg.textContent = '保存失败：' + detail + '（可截图反馈）';
+      }
     });
   }
 
@@ -191,6 +298,7 @@
       $('main').hidden = true;
       renderGuide();
       $('data-time').textContent = '';
+      syncDashboardChrome();
       return;
     }
     $('guide').hidden = true;
@@ -211,6 +319,7 @@
     }
     if (state.note) parts.push(state.note);
     $('data-time').innerHTML = parts.join(' · ');
+    syncDashboardChrome();
   }
 
   function renderGuide() {
@@ -220,10 +329,10 @@
       '<h2>在多维表格中打开本插件，即可实时查看客户世界分布</h2>' +
       '<div class="hint">当前页面不在多维表格环境内，也没有本地预览数据，因此不展示任何客户数据。</div>' +
       '<ol>' +
-      '<li>打开包含「客户档案-官网」「客户档案-参展」的多维表格；</li>' +
-      '<li>点击右上方 <code>插件</code>（或 <code>… → 插件 / 扩展脚本</code>）打开插件面板；</li>' +
-      '<li>选择 <code>自定义插件</code>，粘贴本页面 URL 并添加；</li>' +
-      '<li>插件会通过官方 SDK 实时读取两张客户档案表并在本地聚合展示，无需填写授权码。</li>' +
+      '<li>打开包含「客户档案-官网」「客户档案-参展」的多维表格，进入目标仪表盘；</li>' +
+      '<li>点 <code>+ 添加组件</code> → 插件区 <code>更多</code> → 左下角 <code>添加自定义插件</code>；</li>' +
+      '<li>粘贴本页面地址并点 <code>确定</code>，在预览窗右下角点 <code>添加到仪表盘</code> 完成保存；</li>' +
+      '<li>插件通过官方 SDK 实时读取两张客户档案表并在浏览器内聚合，无需填写授权码。</li>' +
       '</ol>' +
       '<div class="hint">本地开发预览：运行 <code>python scripts/fetch_snapshot.py</code> 生成 data/live_cache.json 后刷新本页。</div>';
   }
@@ -249,6 +358,8 @@
       window.WorldMap.reset();
     } else if (action === 'refresh') {
       loadData();
+    } else if (action === 'dash-save') {
+      saveToDashboard();
     }
   });
 
